@@ -1,7 +1,6 @@
 const express = require("express");
 const cors = require("cors");
 require("dotenv").config();
-const jwt = require("jsonwebtoken");
 const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 
 const app = express();
@@ -22,49 +21,15 @@ const client = new MongoClient(uri, {
   },
 });
 
-
-// JWT middleware
-const verifyToken = (req, res, next) => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader) return res.status(401).send({ message: "Unauthorized" });
-
-  const token = authHeader.split(" ")[1];
-  jwt.verify(token, process.env.JWT_SECRET, (err, decoded) => {
-    if (err) return res.status(403).send({ message: "Forbidden" });
-    req.decoded = decoded;
-    next();
-  });
-};
-
 async function run() {
   try {
     await client.connect();
     const database = client.db("artifactDB");
     const artifactsCollection = database.collection("artifacts");
 
-       // JWT Token Route
-    app.post("/jwt", (req, res) => {
-      const user = req.body;
-      const token = jwt.sign(user, process.env.JWT_SECRET, {
-        expiresIn: "2h",
-      });
-      res.send({ token });
-    });
-
-
     // Root
     app.get("/", (req, res) => {
       res.send("Historical Artifacts Tracker Server is running!");
-    });
-
-
-      // Protected Route: My Artifacts
-    app.get("/my-artifacts", verifyToken, async (req, res) => {
-      const email = req.decoded.email;
-      const artifacts = await artifactsCollection
-        .find({ adderEmail: email })
-        .toArray();
-      res.send(artifacts);
     });
 
     // POST - Add a new artifact
@@ -169,48 +134,43 @@ async function run() {
     });
 
     // PATCH - Like an artifact
-// PATCH - Like an artifact
-app.patch("/artifacts/:id/like", async (req, res) => {
-  const id = req.params.id;
-  const { userEmail } = req.body;
+    app.patch("/artifacts/:id/like", async (req, res) => {
+      const id = req.params.id;
+      const { userEmail } = req.body;
 
-  if (!userEmail) {
-    return res.status(400).send({ message: "User email is required" });
-  }
+      try {
+        const artifact = await artifactsCollection.findOne({
+          _id: new ObjectId(id),
+        });
+        if (!artifact) {
+          return res.status(404).send({ message: "Artifact not found" });
+        }
 
-  try {
-    const artifact = await artifactsCollection.findOne({
-      _id: new ObjectId(id),
-    });
-    if (!artifact) {
-      return res.status(404).send({ message: "Artifact not found" });
-    }
+        const alreadyLiked = artifact.likedBy?.includes(userEmail);
+        if (alreadyLiked) {
+          return res
+            .status(400)
+            .send({ message: "You already liked this artifact." });
+        }
 
-    if (artifact.likedBy?.includes(userEmail)) {
-      return res
-        .status(400)
-        .send({ message: "You already liked this artifact." });
-    }
+        const updatedLikedBy = [...(artifact.likedBy || []), userEmail];
+        const updatedLikeCount = updatedLikedBy.length;
 
-    const updatedLikedBy = [...(artifact.likedBy || []), userEmail];
-    const updatedLikeCount = updatedLikedBy.length;
+        const result = await artifactsCollection.updateOne(
+          { _id: new ObjectId(id) },
+          {
+            $set: {
+              likedBy: updatedLikedBy,
+              likeCount: updatedLikeCount,
+            },
+          }
+        );
 
-    const result = await artifactsCollection.updateOne(
-      { _id: new ObjectId(id) },
-      {
-        $set: {
-          likedBy: updatedLikedBy,
-          likeCount: updatedLikeCount,
-        },
+        res.send(result);
+      } catch (err) {
+        res.status(500).send({ message: "Error updating like" });
       }
-    );
-
-    res.send(result);
-  } catch (err) {
-    res.status(500).send({ message: "Error updating like" });
-  }
-});
-
+    });
 
     // DB Ping
     await client.db("admin").command({ ping: 1 });
