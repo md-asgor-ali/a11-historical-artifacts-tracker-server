@@ -1,6 +1,7 @@
 const express = require("express");
 const cors = require("cors");
 require("dotenv").config();
+const jwt = require("jsonwebtoken");
 const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 
 const app = express();
@@ -21,15 +22,49 @@ const client = new MongoClient(uri, {
   },
 });
 
+
+// JWT middleware
+const verifyToken = (req, res, next) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader) return res.status(401).send({ message: "Unauthorized" });
+
+  const token = authHeader.split(" ")[1];
+  jwt.verify(token, process.env.JWT_SECRET, (err, decoded) => {
+    if (err) return res.status(403).send({ message: "Forbidden" });
+    req.decoded = decoded;
+    next();
+  });
+};
+
 async function run() {
   try {
     await client.connect();
     const database = client.db("artifactDB");
     const artifactsCollection = database.collection("artifacts");
 
+       // JWT Token Route
+    app.post("/jwt", (req, res) => {
+      const user = req.body;
+      const token = jwt.sign(user, process.env.JWT_SECRET, {
+        expiresIn: "2h",
+      });
+      res.send({ token });
+    });
+
+
     // Root
     app.get("/", (req, res) => {
       res.send("Historical Artifacts Tracker Server is running!");
+    });
+
+
+      // Protected Route: My Artifacts
+    app.get("/my-artifacts", verifyToken, async (req, res) => {
+      const email = req.decoded.email;
+      const artifacts = await artifactsCollection
+        .find({ adderEmail: email })
+        .toArray();
+      res.send(artifacts);
     });
 
     // POST - Add a new artifact
