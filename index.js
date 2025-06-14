@@ -1,16 +1,49 @@
 const express = require("express");
-const cors = require("cors");
 require("dotenv").config();
+const cors = require("cors");
+const jwt = require("jsonwebtoken");
+const cookieParser = require("cookie-parser");
 const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
+var admin = require("firebase-admin");
+
+// Firebase Admin Setup
+const decoded = Buffer.from(process.env.FB_SERVICE_KEY, "base64").toString(
+  "utf-8"
+);
+var serviceAccount = JSON.parse(decoded);
+admin.initializeApp({
+  credential: admin.credential.cert(serviceAccount),
+});
 
 const app = express();
 const port = process.env.PORT || 5000;
 
 // Middleware
-app.use(cors());
+app.use(
+  cors({
+    origin: ["http://localhost:5173"],
+    credentials: true,
+  })
+);
 app.use(express.json());
+app.use(cookieParser());
 
-// MongoDB connection URI
+// JWT Middleware
+const verifyJWT = async (req, res, next) => {
+  const token = req?.headers?.authorization?.split(" ")[1];
+  if (!token) return res.status(401).send({ message: "Unauthorized Access!" });
+
+  try {
+    const decoded = await admin.auth().verifyIdToken(token);
+    req.tokenEmail = decoded.email;
+    next();
+  } catch (err) {
+    console.error(err);
+    return res.status(401).send({ message: "Unauthorized Access!" });
+  }
+};
+
+// MongoDB URI
 const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.cnz4d0t.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0`;
 
 const client = new MongoClient(uri, {
@@ -32,8 +65,45 @@ async function run() {
       res.send("Historical Artifacts Tracker Server is running!");
     });
 
-    // POST - Add a new artifact
-    app.post("/artifacts", async (req, res) => {
+    // 🔓 Public - All artifacts (for homepage)
+    app.get("/artifacts", async (req, res) => {
+      try {
+        const { likedBy } = req.query;
+        let query = {};
+
+        if (likedBy) {
+          // Find artifacts where likedBy array contains the user email
+          query = { likedBy: likedBy };
+        }
+
+        const artifacts = await artifactsCollection.find(query).toArray();
+        res.send(artifacts);
+      } catch (err) {
+        res.status(500).send({ message: "Failed to fetch artifacts" });
+      }
+    });
+
+    // 🔒 Protected - My Artifacts (filter by adderEmail)
+    app.get("/my-artifacts", verifyJWT, async (req, res) => {
+      const decodedEmail = req.tokenEmail;
+      const adderEmail = req.query.adderEmail;
+
+      if (!adderEmail || decodedEmail !== adderEmail) {
+        return res.status(403).send({ message: "Forbidden access" });
+      }
+
+      try {
+        const userArtifacts = await artifactsCollection
+          .find({ adderEmail })
+          .toArray();
+        res.send(userArtifacts);
+      } catch (err) {
+        res.status(500).send({ message: "Failed to fetch user artifacts" });
+      }
+    });
+
+    // POST - Add new artifact
+    app.post("/artifacts", verifyJWT, async (req, res) => {
       const artifact = req.body;
       artifact.likeCount = 0;
       artifact.likedBy = [];
@@ -42,24 +112,6 @@ async function run() {
         res.send(result);
       } catch (err) {
         res.status(500).send({ message: "Failed to add artifact" });
-      }
-    });
-    // GET - All artifacts or filtered by likedBy or adderEmail
-    app.get("/artifacts", async (req, res) => {
-      const { likedBy, adderEmail } = req.query;
-
-      let query = {};
-      if (likedBy) {
-        query = { likedBy: { $in: [likedBy] } }; // ✅ Fix: find artifacts where likedBy includes the user
-      } else if (adderEmail) {
-        query = { adderEmail: adderEmail };
-      }
-
-      try {
-        const artifacts = await artifactsCollection.find(query).toArray();
-        res.send(artifacts);
-      } catch (err) {
-        res.status(500).send({ message: "Failed to fetch artifacts" });
       }
     });
 
@@ -95,22 +147,7 @@ async function run() {
       }
     });
 
-    // PUT - Update entire artifact (optional)
-    app.put("/artifacts/:id", async (req, res) => {
-      const id = req.params.id;
-      const updatedData = req.body;
-      try {
-        const result = await artifactsCollection.updateOne(
-          { _id: new ObjectId(id) },
-          { $set: updatedData }
-        );
-        res.send(result);
-      } catch (err) {
-        res.status(500).send({ message: "Error updating artifact" });
-      }
-    });
-
-    // ✅ Update artifact (but don't overwrite likeCount, likedBy, adderEmail)
+    // PUT - Update artifact (excluding likeCount, likedBy, adderEmail)
     app.put("/artifacts/:id", async (req, res) => {
       const id = req.params.id;
       const updateData = req.body;
@@ -125,7 +162,7 @@ async function run() {
       res.send(result);
     });
 
-    // ✅ Delete an artifact
+    // DELETE - Artifact
     app.delete("/artifacts/:id", async (req, res) => {
       const result = await artifactsCollection.deleteOne({
         _id: new ObjectId(req.params.id),
