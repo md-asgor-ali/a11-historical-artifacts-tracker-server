@@ -68,12 +68,15 @@ async function run() {
     // 🔓 Public - All artifacts (for homepage)
     app.get("/artifacts", async (req, res) => {
       try {
-        const { likedBy } = req.query;
+        const { likedBy, name } = req.query;
         let query = {};
 
         if (likedBy) {
-          // Find artifacts where likedBy array contains the user email
-          query = { likedBy: likedBy };
+          query.likedBy = likedBy;
+        }
+
+        if (name) {
+          query.name = { $regex: name, $options: "i" }; // case-insensitive name search
         }
 
         const artifacts = await artifactsCollection.find(query).toArray();
