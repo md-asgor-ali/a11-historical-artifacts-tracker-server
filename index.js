@@ -21,7 +21,7 @@ const port = process.env.PORT || 5000;
 // Middleware
 app.use(
   cors({
-    origin: ["http://localhost:5173"],
+    origin: ["http://localhost:5173","https://historical-artifacts-tra-1d742.web.app" ],
     credentials: true,
   })
 );
@@ -56,7 +56,7 @@ const client = new MongoClient(uri, {
 
 async function run() {
   try {
-    await client.connect();
+   
     const database = client.db("artifactDB");
     const artifactsCollection = database.collection("artifacts");
 
@@ -65,7 +65,7 @@ async function run() {
       res.send("Historical Artifacts Tracker Server is running!");
     });
 
-    // 🔓 Public - All artifacts (for homepage)
+    //  Public - All artifacts (for homepage)
     app.get("/artifacts", async (req, res) => {
       try {
         const { likedBy, name } = req.query;
@@ -86,7 +86,7 @@ async function run() {
       }
     });
 
-    // 🔒 Protected - My Artifacts (filter by adderEmail)
+    //  Protected - My Artifacts (filter by adderEmail)
     app.get("/my-artifacts", verifyJWT, async (req, res) => {
       const decodedEmail = req.tokenEmail;
       const adderEmail = req.query.adderEmail;
@@ -221,8 +221,8 @@ async function run() {
     });
 
     // DB Ping
-    await client.db("admin").command({ ping: 1 });
-    console.log("✅ Connected to MongoDB successfully");
+    // await client.db("admin").command({ ping: 1 });
+    // console.log("✅ Connected to MongoDB successfully");
   } catch (error) {
     console.error("❌ MongoDB connection failed:", error);
   }
