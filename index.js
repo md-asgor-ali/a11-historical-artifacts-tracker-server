@@ -186,15 +186,19 @@ async function run() {
           return res.status(404).send({ message: "Artifact not found" });
         }
 
-        const alreadyLiked = artifact.likedBy?.includes(userEmail);
-        if (alreadyLiked) {
-          return res
-            .status(400)
-            .send({ message: "You already liked this artifact." });
-        }
+        const likedBy = artifact.likedBy || [];
+        let updatedLikedBy;
+        let updatedLikeCount;
 
-        const updatedLikedBy = [...(artifact.likedBy || []), userEmail];
-        const updatedLikeCount = updatedLikedBy.length;
+        if (likedBy.includes(userEmail)) {
+          // Dislike (remove user)
+          updatedLikedBy = likedBy.filter((email) => email !== userEmail);
+          updatedLikeCount = Math.max(0, likedBy.length - 1);
+        } else {
+          // Like (add user)
+          updatedLikedBy = [...likedBy, userEmail];
+          updatedLikeCount = likedBy.length + 1;
+        }
 
         const result = await artifactsCollection.updateOne(
           { _id: new ObjectId(id) },
@@ -206,9 +210,13 @@ async function run() {
           }
         );
 
-        res.send(result);
+        res.send({
+          modifiedCount: result.modifiedCount,
+          hasLiked: updatedLikedBy.includes(userEmail),
+          likeCount: updatedLikeCount,
+        });
       } catch (err) {
-        res.status(500).send({ message: "Error updating like" });
+        res.status(500).send({ message: "Error toggling like" });
       }
     });
 
